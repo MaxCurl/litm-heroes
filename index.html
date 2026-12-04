@@ -378,9 +378,21 @@ function heroCard(key, heroIndex, hero) {
 
   // Котомка: ✕ в правке и у Мастера
   const canDropItem = isEditing || state.isMaster;
-  const backpack = (hero.backpack || []).map((tag, j) => isEditing
-    ? `<div class="ed">${input(base, `backpack.${j}.ru`, tag.ru, "предмет")}<button class="ic" data-act="deltag" data-path="${esc(base)}|backpack.${j}">✕</button></div>`
-    : tagChip(tag, "tag", base, `backpack.${j}`, canDropItem)).join("") || '<span class="sub">пусто</span>';
+  // Предмет может быть негативным (weak: ушиб, вредный спутник) — ▾ в правке переключает
+  const backpackItems = (hero.backpack || []).map((tag, j) => isEditing
+    ? `<div class="ed">${input(base, `backpack.${j}.ru`, tag.ru, "предмет")}
+        <button class="ic ${tag.weak ? "pri" : ""}" data-act="toggleweak" data-path="${esc(base)}|backpack.${j}" title="Негативный tag">▾</button>
+        <button class="ic" data-act="deltag" data-path="${esc(base)}|backpack.${j}">✕</button></div>`
+    : tagChip(tag, tag.weak ? "weak" : "tag", base, `backpack.${j}`, canDropItem)).join("");
+
+  // Story themes из Листа (спутники и т. п.): title, tags и негативные tags
+  const storyThemes = (hero.storyThemes || []).map((st, k) =>
+    `<div>${tagChip(st.title, "tag", base, `storyThemes.${k}.title`, false)}`
+    + (st.tags || []).map((tag, j) => tagText(tag) ? tagChip(tag, "tag", base, `storyThemes.${k}.tags.${j}`, false) : "").join("")
+    + (st.neg || []).map((tag, j) => tagText(tag) ? tagChip(tag, "weak", base, `storyThemes.${k}.neg.${j}`, false) : "").join("")
+    + "</div>").join("");
+
+  const backpack = (backpackItems + storyThemes) || '<span class="sub">пусто</span>';
 
   // Statuses
   const statuses = (hero.statuses || []).map((s, j) => statusRow(s, `${base}|statuses.${j}`, true)).join("") || '<div class="sub">нет</div>';
@@ -402,7 +414,7 @@ function heroCard(key, heroIndex, hero) {
   const secretHtml = secretItems.length ? `<div class="secret"><h3>Тайное — видите только вы и Мастер</h3>
       ${secretItems.map(({item, index}) => item.kind === "status"
         ? statusRow(item, `S|${key}|${index}`, state.isMaster)
-        : `<span class="tg">${esc(item.name)}</span>${state.isMaster ? `<button class="ic" data-act="del" data-path="S|${esc(key)}|${index}">✕</button>` : ""}`).join("")}
+        : `<span class="tg${item.weak ? " weak" : ""}">${esc(item.name)}</span>${state.isMaster ? `<button class="ic" data-act="del" data-path="S|${esc(key)}|${index}">✕</button>` : ""}`).join("")}
     </div>` : "";
 
   // Журнал бросков
@@ -518,6 +530,10 @@ listEl.addEventListener("click", async event => {
   if (act === "scratch") {
     const tag = walk(hero, field);
     tag.scratched = !tag.scratched;
+  } else if (act === "toggleweak") {
+    // Предмет котомки: обычный ↔ негативный
+    const tag = walk(hero, field);
+    tag.weak = !tag.weak;
   } else if (act === "box") {
     const status = walk(hero, field);
     status.boxes[+el.dataset.k] = !status.boxes[+el.dataset.k];
@@ -642,7 +658,7 @@ document.getElementById("grantBtn").addEventListener("click", async () => {
 
   const form = await ask(`
     <label>Кому</label><select name="to">${options.join("")}</select>
-    <label>Что</label><select name="kind"><option value="status">Status</option><option value="tag">Предмет в котомку (tag)</option></select>
+    <label>Что</label><select name="kind"><option value="status">Status</option><option value="tag">Предмет в котомку (tag)</option><option value="neg">Негативный tag в котомку (ушиб, вредный спутник)</option></select>
     <label>Название</label><input name="name" required>
     <label>Tier (для status)</label><input name="tier" type="number" min="1" max="6" value="1">
     <label class="chk"><input type="checkbox" name="secret"> Тайно — увидят только этот игрок и Мастер</label>`, "Выдать");
@@ -661,7 +677,7 @@ document.getElementById("grantBtn").addEventListener("click", async () => {
       applyTier(status, tier);
       box.items.push(status);
     } else {
-      box.items.push({heroId: hero.id, kind: "tag", name});
+      box.items.push({heroId: hero.id, kind: "tag", name, weak: form.kind === "neg"});
     }
     render();
     saveSecrets(key);
@@ -675,7 +691,7 @@ document.getElementById("grantBtn").addEventListener("click", async () => {
     if (!status) { status = {name, boxes: [false, false, false, false, false, false]}; hero.statuses.push(status); }
     applyTier(status, tier);
   } else {
-    (hero.backpack ||= []).push({ru: name, en: name, scratched: false});
+    (hero.backpack ||= []).push({ru: name, en: name, scratched: false, weak: form.kind === "neg"});
   }
   render();
   saveHeroes(key);
@@ -692,7 +708,7 @@ document.getElementById("exportBtn").addEventListener("click", () => {
       for (const item of (state.secrets[key] || {}).items || []) {
         if (item.heroId !== hero.id) continue;
         if (item.kind === "status") (hero.statuses ||= []).push({name: item.name, boxes: item.boxes});
-        else (hero.backpack ||= []).push({ru: item.name + " (тайно)", en: item.name, scratched: false});
+        else (hero.backpack ||= []).push({ru: item.name + " (тайно)", en: item.name, scratched: false, weak: !!item.weak});
       }
       all.push(hero);
     }
