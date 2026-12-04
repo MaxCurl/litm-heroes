@@ -1,0 +1,471 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Герои в тумане</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Alegreya+Sans:wght@400;700;800&display=swap">
+<style>
+:root{color-scheme:light dark;
+  --bg:light-dark(#eef2ee,#121815);--card:light-dark(#ffffff,#1b2420);--ink:light-dark(#18261f,#e3ece6);
+  --mute:light-dark(#5d6f65,#93a69b);--line:light-dark(#cfdad3,#2d3a33);--acc:light-dark(#1f6b4a,#5fc192);
+  --tag:light-dark(#f6df7a,#6b5a12);--weak:light-dark(#f5b26b,#7a4512);--stat:light-dark(#a9dfb4,#235a33);
+  --sec:light-dark(#efe6fb,#2a2238)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Alegreya Sans",system-ui,sans-serif;overflow-x:clip}
+header{padding:20px max(4vw,16px) 8px;display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+h1{font-size:34px;line-height:1.05;margin:0 auto 0 0}
+.who{color:var(--mute);font-size:14px;width:100%}
+main{padding:8px max(4vw,16px) 40px;display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr));gap:16px;align-items:start}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
+.card h2{font-size:24px;margin:0;line-height:1.1}
+.card h3{font-size:14px;margin:12px 0 4px;color:var(--mute);font-weight:700}
+.sub{color:var(--mute);font-size:14px}
+.tg{display:inline-block;padding:1px 8px;margin:2px 3px 2px 0;border-radius:6px;background:var(--tag);cursor:pointer;font-size:15px}
+.tg.weak{background:var(--weak)}.tg.weak::after{content:" ▾"}
+.tg.stat{background:var(--stat);cursor:default}
+.tg.x{text-decoration:line-through;opacity:.5}
+.st{display:flex;align-items:center;gap:4px;margin:4px 0;flex-wrap:wrap}
+.st .nm{flex:1 1 8em}
+.box{width:30px;height:30px;border:1px solid var(--line);border-radius:6px;display:grid;place-items:center;font-size:13px;cursor:pointer;background:transparent;color:var(--ink)}
+.box.on{background:var(--acc);color:#fff;border-color:var(--acc)}
+.secret{background:var(--sec);border-radius:8px;padding:6px 10px;margin-top:10px}
+.secret h3{margin-top:2px}
+.player{grid-column:1/-1;font-size:20px;font-weight:800;margin-top:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+button,.btn{font:inherit;font-size:15px;min-height:40px;padding:6px 14px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer}
+button.pri{background:var(--acc);color:#fff;border-color:var(--acc)}
+button.ic{min-height:30px;padding:0 8px;font-size:13px}
+button:focus-visible,.box:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.empty{grid-column:1/-1;color:var(--mute);padding:30px 0}
+dialog{border:1px solid var(--line);border-radius:12px;background:var(--card);color:var(--ink);max-width:min(440px,92vw)}
+dialog::backdrop{background:#0006}
+dialog label{display:block;margin:8px 0 2px;font-size:14px;color:var(--mute)}
+dialog input,dialog select{font:inherit;font-size:16px;width:100%;padding:6px 8px;border-radius:6px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
+dialog .row{display:flex;gap:8px;justify-content:flex-end;margin-top:14px;flex-wrap:wrap}
+.chk{display:flex!important;gap:8px;align-items:center}.chk input{width:auto}
+#note{padding:0 max(4vw,16px);color:var(--mute);font-size:14px}
+</style>
+</head>
+<body>
+<header>
+  <h1>Герои в тумане</h1>
+  <label class="btn" id="upBtn" hidden>Загрузить Героя (.json)<input type="file" id="file" accept=".json,application/json" hidden></label>
+  <button id="loginBtn" hidden>Войти как Мастер</button>
+  <button id="newBtn" hidden>Новый игрок</button>
+  <button id="grantBtn" class="pri" hidden>Выдать status или предмет</button>
+  <button id="exportBtn" hidden>Скачать для «Стола»</button>
+  <div class="who" id="who">Подключаюсь…</div>
+</header>
+<p id="note"></p>
+<main id="list"></main>
+
+<dialog id="dlg"><form method="dialog" id="dlgForm"></form></dialog>
+
+<script type="module">
+/* ---------- Firebase: конфиг проекта — в config.js ---------- */
+import { firebaseConfig, MASTER_EMAIL } from "./config.js";
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import { getFirestore, doc, setDoc, onSnapshot, collection } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+import { getAuth, GoogleAuthProvider, signInWithPopup, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+
+const app = initializeApp(firebaseConfig);
+const db = getFirestore(app);
+const auth = getAuth(app);
+
+/* ---------- общие помощники ---------- */
+
+// Экранирование: всё из базы и файлов — текст, не разметка
+function esc(value) {
+  return String(value ?? "").replace(/[&<>"']/g, ch => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch]));
+}
+
+// Подпись tag: русское имя, иначе английское
+function tagText(tag) {
+  return tag.ru || tag.en || "";
+}
+
+// Tier status — последняя отмеченная ячейка (как в Листе Героя)
+function statusTier(status) {
+  let tier = 0;
+  status.boxes.forEach((on, index) => { if (on) tier = index + 1; });
+  return tier;
+}
+
+// Наложить status уровня tier: отметить ячейку, а если занята — следующую справа
+function applyTier(status, tier) {
+  let index = tier - 1;
+  while (index < 6 && status.boxes[index]) index++;
+  if (index < 6) status.boxes[index] = true;
+}
+
+// Случайный ключ игрока: 24 символа, угадать нельзя
+function newKey() {
+  const abc = "abcdefghijkmnpqrstuvwxyz23456789";
+  const bytes = crypto.getRandomValues(new Uint8Array(24));
+  return [...bytes].map(b => abc[b % abc.length]).join("");
+}
+
+// Скачать JSON файлом
+function saveFile(filename, data) {
+  const blob = new Blob([JSON.stringify(data, null, 1)], {type: "application/json"});
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(blob);
+  link.download = filename;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 5000);
+}
+
+/* ---------- окошко вместо confirm/alert ---------- */
+
+const dlg = document.getElementById("dlg");
+const dlgForm = document.getElementById("dlgForm");
+
+// Показать окошко; resolve(значения полей) или null при «Отмена»
+function ask(innerHtml, okLabel, noCancel) {
+  dlgForm.innerHTML = innerHtml +
+    `<div class="row">${noCancel ? "" : '<button value="no">Отмена</button>'}<button value="ok" class="pri">${esc(okLabel || "OK")}</button></div>`;
+  dlg.showModal();
+  return new Promise(resolve => {
+    dlg.onclose = () => {
+      if (dlg.returnValue !== "ok") { resolve(null); return; }
+      resolve(Object.fromEntries(new FormData(dlgForm)));
+    };
+  });
+}
+
+/* ---------- состояние ---------- */
+
+const state = {
+  myKey: location.hash.slice(1) || null, // ключ игрока из ссылки
+  isMaster: false,
+  docs: {},     // ключ игрока -> {label, heroes:[…]}
+  secrets: {},  // ключ игрока -> {items:[…]}
+};
+
+const listEl = document.getElementById("list");
+const whoEl = document.getElementById("who");
+const noteEl = document.getElementById("note");
+const show = (id, on) => { document.getElementById(id).hidden = !on; };
+
+/* ---------- запись в базу ---------- */
+
+// Сохранить документ игрока целиком
+async function saveHeroes(key) {
+  try {
+    await setDoc(doc(db, "players", key), {...state.docs[key], upd: Date.now()});
+  } catch (error) {
+    noteEl.textContent = "Не сохранилось: " + error.code;
+  }
+}
+
+// Сохранить тайное игрока (пишет только Мастер)
+async function saveSecrets(key) {
+  try {
+    await setDoc(doc(db, "secrets", key), {items: state.secrets[key].items, upd: Date.now()});
+  } catch (error) {
+    noteEl.textContent = "Не сохранилось: " + error.code;
+  }
+}
+
+/* ---------- отрисовка ---------- */
+
+// Одна плашка tag; path — где он лежит, чтобы клик вычёркивал
+function tagChip(tag, kind, path) {
+  const cls = "tg" + (kind === "weak" ? " weak" : "") + (tag.scratched ? " x" : "");
+  return `<span class="${cls}" data-act="scratch" data-path="${esc(path)}" title="Клик — вычеркнуть / вернуть">${esc(tagText(tag))}</span>`;
+}
+
+// Строка status с шестью ячейками
+function statusRow(status, path, canDelete) {
+  const boxes = status.boxes.map((on, k) =>
+    `<button class="box ${on ? "on" : ""}" data-act="box" data-path="${esc(path)}" data-k="${k}">${k + 1}</button>`).join("");
+  const del = canDelete ? `<button class="ic" data-act="del" data-path="${esc(path)}" title="Убрать">✕</button>` : "";
+  return `<div class="st"><span class="nm"><span class="tg stat">${esc(status.name)}-${statusTier(status)}</span></span>${boxes}${del}</div>`;
+}
+
+// Карточка одного Героя
+function heroCard(key, heroIndex, hero) {
+  const base = `${key}|${heroIndex}`;
+
+  // Темы: title tag, power tags, weakness tags
+  const themes = (hero.themes || []).map((theme, t) => {
+    if (!tagText(theme.title || {})) return "";
+    const power = (theme.power || []).map((tag, j) => tagText(tag) ? tagChip(tag, "tag", `${base}|themes.${t}.power.${j}`) : "").join("");
+    const weak = (theme.weakness || []).map((tag, j) => tagText(tag) ? tagChip(tag, "weak", `${base}|themes.${t}.weakness.${j}`) : "").join("");
+    return `<h3>${esc(theme.typeName || "Тема")} · ${esc(theme.might || "")}</h3>
+      <div>${tagChip(theme.title, "tag", `${base}|themes.${t}.title`)}${power}${weak}</div>`;
+  }).join("");
+
+  // Котомка (backpack)
+  const backpack = (hero.backpack || []).map((tag, j) => tagChip(tag, "tag", `${base}|backpack.${j}`)).join("") || '<span class="sub">пусто</span>';
+
+  // Statuses
+  const statuses = (hero.statuses || []).map((s, j) => statusRow(s, `${base}|statuses.${j}`, true)).join("") || '<div class="sub">нет</div>';
+
+  // Тайное этого Героя: видят только Мастер и этот игрок
+  const secretItems = ((state.secrets[key] || {}).items || [])
+    .map((item, index) => ({item, index}))
+    .filter(entry => entry.item.heroId === hero.id);
+  const secretHtml = secretItems.length ? `<div class="secret"><h3>Тайное — видите только вы и Мастер</h3>
+      ${secretItems.map(({item, index}) => item.kind === "status"
+        ? statusRow(item, `S|${key}|${index}`, state.isMaster)
+        : `<span class="tg">${esc(item.name)}</span>${state.isMaster ? `<button class="ic" data-act="del" data-path="S|${esc(key)}|${index}">✕</button>` : ""}`).join("")}
+    </div>` : "";
+
+  return `<article class="card">
+    <h2>${esc(hero.name)}</h2>
+    <div class="sub">${esc(hero.concept || "")} · Promise ${esc(hero.promise || 0)}</div>
+    ${themes}
+    <h3>Котомка</h3><div>${backpack}</div>
+    <h3>Statuses</h3>${statuses}
+    ${secretHtml}
+    <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap">
+      <button class="ic" data-act="dl" data-path="${esc(base)}">Скачать JSON</button>
+      <button class="ic" data-act="rm" data-path="${esc(base)}">Убрать с сайта</button></div>
+  </article>`;
+}
+
+// Перерисовать всё
+function render() {
+  const parts = [];
+  for (const [key, playerDoc] of Object.entries(state.docs)) {
+    // У Мастера — строка игрока со ссылкой
+    if (state.isMaster) {
+      parts.push(`<div class="player">${esc(playerDoc.label || "Игрок")}
+        <button class="ic" data-act="link" data-path="${esc(key)}">Ссылка игрока</button></div>`);
+    }
+    (playerDoc.heroes || []).forEach((hero, i) => parts.push(heroCard(key, i, hero)));
+  }
+  listEl.innerHTML = parts.join("") || `<div class="empty">${state.isMaster
+    ? "Игроков пока нет. «Новый игрок» — создать и получить ссылку для него."
+    : "Загрузите своего Героя: в Листе Героя нажмите «Экспорт», затем здесь — «Загрузить Героя»."}</div>`;
+}
+
+/* ---------- клики по карточкам ---------- */
+
+// Найти объект по пути вида "themes.0.power.1"
+function walk(root, dotted) {
+  return dotted.split(".").reduce((obj, key) => obj[key], root);
+}
+
+// Показать ссылку игрока с кнопкой «Копировать»
+async function showLink(key) {
+  const url = location.origin + location.pathname + "#" + key;
+  const form = ask(`<p>Ссылка для игрока — по ней он видит и правит только своих Героев. Не публикуйте её.</p>
+    <input readonly value="${esc(url)}" id="linkInp">`, "Копировать");
+  if (await form) {
+    try { await navigator.clipboard.writeText(url); noteEl.textContent = "Ссылка скопирована."; }
+    catch (error) { noteEl.textContent = url; }
+  }
+}
+
+listEl.addEventListener("click", async event => {
+  const el = event.target.closest("[data-act]");
+  if (!el) return;
+  const act = el.dataset.act;
+  const parts = el.dataset.path.split("|");
+
+  if (act === "link") { showLink(parts[0]); return; }
+
+  // Тайное: путь "S|ключ|номер", правит только Мастер
+  if (parts[0] === "S") {
+    if (!state.isMaster) return;
+    const [, key, index] = parts;
+    const items = state.secrets[key].items;
+    if (act === "box") items[+index].boxes[+el.dataset.k] = !items[+index].boxes[+el.dataset.k];
+    if (act === "del") items.splice(+index, 1);
+    render();
+    saveSecrets(key);
+    return;
+  }
+
+  // Обычное: путь "ключ|номер Героя|поле"
+  const [key, heroIndex, field] = parts;
+  const hero = state.docs[key].heroes[+heroIndex];
+
+  if (act === "scratch") {
+    const tag = walk(hero, field);
+    tag.scratched = !tag.scratched;
+  } else if (act === "box") {
+    const status = walk(hero, field);
+    status.boxes[+el.dataset.k] = !status.boxes[+el.dataset.k];
+  } else if (act === "del") {
+    hero.statuses.splice(+field.split(".")[1], 1);
+  } else if (act === "dl") {
+    saveFile(`${hero.name}.litm.json`, {heroes: [hero]});
+    return;
+  } else if (act === "rm") {
+    const ok = await ask(`<p>Убрать «${esc(hero.name)}» с сайта? В Листе Героя он останется.</p>`, "Убрать");
+    if (!ok) return;
+    state.docs[key].heroes.splice(+heroIndex, 1);
+  }
+  render();
+  saveHeroes(key);
+});
+
+/* ---------- игрок: загрузить Героя файлом ---------- */
+
+document.getElementById("file").addEventListener("change", async event => {
+  const file = event.target.files[0];
+  event.target.value = "";
+  if (!file) return;
+
+  let parsed;
+  try { parsed = JSON.parse(await file.text()); }
+  catch (error) { noteEl.textContent = "Это не JSON из Листа Героя."; return; }
+  const incoming = Array.isArray(parsed.heroes) ? parsed.heroes : [];
+  if (!incoming.length) { noteEl.textContent = "В файле нет Героев."; return; }
+
+  // Тот же id — замена, новый — добавить
+  const mine = state.docs[state.myKey];
+  if (!mine) { noteEl.textContent = "Ссылка не найдена — попросите у Мастера новую."; return; }
+  mine.heroes ||= [];
+  for (const hero of incoming) {
+    const at = mine.heroes.findIndex(h => h.id === hero.id);
+    if (at >= 0) mine.heroes[at] = hero; else mine.heroes.push(hero);
+  }
+  noteEl.textContent = "Загружено: " + incoming.map(h => h.name).join(", ");
+  render();
+  saveHeroes(state.myKey);
+});
+
+/* ---------- Мастер: новый игрок ---------- */
+
+document.getElementById("newBtn").addEventListener("click", async () => {
+  const form = await ask(`<label>Имя игрока (видите только вы)</label><input name="label" required>`, "Создать");
+  if (!form || !form.label.trim()) return;
+  const key = newKey();
+  state.docs[key] = {label: form.label.trim(), heroes: []};
+  await saveHeroes(key);
+  showLink(key);
+});
+
+/* ---------- Мастер: выдать status или предмет ---------- */
+
+document.getElementById("grantBtn").addEventListener("click", async () => {
+  const options = [];
+  for (const [key, playerDoc] of Object.entries(state.docs)) {
+    (playerDoc.heroes || []).forEach((hero, i) => options.push(`<option value="${esc(key)}|${i}">${esc(hero.name)} (${esc(playerDoc.label || "")})</option>`));
+  }
+  if (!options.length) { noteEl.textContent = "Героев пока нет."; return; }
+
+  const form = await ask(`
+    <label>Кому</label><select name="to">${options.join("")}</select>
+    <label>Что</label><select name="kind"><option value="status">Status</option><option value="tag">Предмет в котомку (tag)</option></select>
+    <label>Название</label><input name="name" required>
+    <label>Tier (для status)</label><input name="tier" type="number" min="1" max="6" value="1">
+    <label class="chk"><input type="checkbox" name="secret"> Тайно — увидят только этот игрок и Мастер</label>`, "Выдать");
+  if (!form || !form.name.trim()) return;
+
+  const [key, heroIndex] = form.to.split("|");
+  const hero = state.docs[key].heroes[+heroIndex];
+  const name = form.name.trim();
+  const tier = Math.min(6, Math.max(1, +form.tier || 1));
+
+  if (form.secret) {
+    // Тайное — в отдельный документ secrets/<ключ>
+    const box = state.secrets[key] ||= {items: []};
+    if (form.kind === "status") {
+      const status = {heroId: hero.id, kind: "status", name, boxes: [false, false, false, false, false, false]};
+      applyTier(status, tier);
+      box.items.push(status);
+    } else {
+      box.items.push({heroId: hero.id, kind: "tag", name});
+    }
+    render();
+    saveSecrets(key);
+    return;
+  }
+
+  // Открытое — прямо в Героя; тот же status ещё раз накладывается
+  if (form.kind === "status") {
+    hero.statuses ||= [];
+    let status = hero.statuses.find(s => s.name === name);
+    if (!status) { status = {name, boxes: [false, false, false, false, false, false]}; hero.statuses.push(status); }
+    applyTier(status, tier);
+  } else {
+    (hero.backpack ||= []).push({ru: name, en: name, scratched: false});
+  }
+  render();
+  saveHeroes(key);
+});
+
+/* ---------- Мастер: файл для «Стола» ---------- */
+
+// Все Герои одним файлом; тайное вливается в котомку и statuses
+document.getElementById("exportBtn").addEventListener("click", () => {
+  const all = [];
+  for (const [key, playerDoc] of Object.entries(state.docs)) {
+    for (const original of playerDoc.heroes || []) {
+      const hero = structuredClone(original);
+      for (const item of (state.secrets[key] || {}).items || []) {
+        if (item.heroId !== hero.id) continue;
+        if (item.kind === "status") (hero.statuses ||= []).push({name: item.name, boxes: item.boxes});
+        else (hero.backpack ||= []).push({ru: item.name + " (тайно)", en: item.name, scratched: false});
+      }
+      all.push(hero);
+    }
+  }
+  const today = new Date();
+  const stamp = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
+  saveFile(`герои-онлайн-${stamp}.json`, {heroes: all});
+});
+
+/* ---------- вход и подписки ---------- */
+
+const fail = error => { noteEl.textContent = "Ошибка базы: " + error.code; };
+
+// Игрок: слушать свой документ и своё тайное
+function startPlayer() {
+  whoEl.textContent = "Здесь ваш Герой. Мастер видит изменения сразу.";
+  show("upBtn", true);
+  onSnapshot(doc(db, "players", state.myKey), snap => {
+    state.docs = snap.exists() ? {[state.myKey]: snap.data()} : {};
+    if (!snap.exists()) noteEl.textContent = "Ссылка не найдена — попросите у Мастера новую.";
+    render();
+  }, fail);
+  onSnapshot(doc(db, "secrets", state.myKey), snap => {
+    state.secrets = snap.exists() ? {[state.myKey]: snap.data()} : {};
+    render();
+  }, fail);
+}
+
+// Мастер: слушать всех игроков и всё тайное
+function startMaster() {
+  state.isMaster = true;
+  whoEl.textContent = "Вы — Мастер: видите всех Героев и выдаёте statuses и предметы.";
+  ["newBtn", "grantBtn", "exportBtn"].forEach(id => show(id, true));
+  show("loginBtn", false);
+  onSnapshot(collection(db, "players"), snap => {
+    state.docs = {};
+    snap.docs.forEach(d => { state.docs[d.id] = d.data(); });
+    render();
+  }, fail);
+  onSnapshot(collection(db, "secrets"), snap => {
+    state.secrets = {};
+    snap.docs.forEach(d => { state.secrets[d.id] = d.data(); });
+    render();
+  }, fail);
+}
+
+document.getElementById("loginBtn").addEventListener("click", async () => {
+  try { await signInWithPopup(auth, new GoogleAuthProvider()); }
+  catch (error) { noteEl.textContent = "Вход не удался: " + error.code; }
+});
+
+if (state.myKey) {
+  // Ссылка с ключом — страница игрока
+  startPlayer();
+} else {
+  // Без ключа — вход Мастера
+  render();
+  whoEl.textContent = "Игроки открывают свою ссылку от Мастера. Мастер — входит через Google.";
+  onAuthStateChanged(auth, user => {
+    if (user && user.email === MASTER_EMAIL) { startMaster(); return; }
+    show("loginBtn", true);
+    if (user) noteEl.textContent = "Этот аккаунт — не Мастер.";
+  });
+}
+</script>
+</body>
+</html>
