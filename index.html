@@ -31,7 +31,9 @@ main{padding:8px max(4vw,16px) 40px;display:grid;grid-template-columns:repeat(au
 .box.on{background:var(--acc);color:#fff;border-color:var(--acc)}
 .secret{background:var(--sec);border-radius:8px;padding:6px 10px;margin-top:10px}
 .secret h3{margin-top:2px}
-.player{grid-column:1/-1;font-size:20px;font-weight:800;margin-top:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+/* столбец игрока: имя сверху, карточки Героев друг под другом */
+.col{display:flex;flex-direction:column;gap:16px}
+.player{font-size:20px;font-weight:800;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 button,.btn{font:inherit;font-size:15px;min-height:40px;padding:6px 14px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer}
 button.pri{background:var(--acc);color:#fff;border-color:var(--acc)}
 button.ic{min-height:30px;padding:0 8px;font-size:13px}
@@ -81,7 +83,7 @@ details summary{cursor:pointer;color:var(--mute);font-size:14px;margin-top:10px}
 /* ---------- Firebase: конфиг проекта — в config.js ---------- */
 import { firebaseConfig, MASTER_EMAIL } from "./config.js";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
-import { getFirestore, doc, setDoc, onSnapshot, collection } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+import { getFirestore, doc, setDoc, deleteDoc, onSnapshot, collection } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import { getAuth, GoogleAuthProvider, signInWithPopup, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 
 const app = initializeApp(firebaseConfig);
@@ -435,12 +437,14 @@ function render() {
   if (document.activeElement && document.activeElement.dataset && document.activeElement.dataset.bind) return;
   const parts = [];
   for (const [key, playerDoc] of Object.entries(state.docs)) {
-    // У Мастера — строка игрока со ссылкой
-    if (state.isMaster) {
-      parts.push(`<div class="player">${esc(playerDoc.label || "Игрок")}
-        <button class="ic" data-act="link" data-path="${esc(key)}">Ссылка игрока</button></div>`);
-    }
-    (playerDoc.heroes || []).forEach((hero, i) => parts.push(heroCard(key, i, hero)));
+    // Столбец игрока: у Мастера сверху имя, ссылка и удаление, ниже — карточки Героев
+    const head = state.isMaster
+      ? `<div class="player">${esc(playerDoc.label || "Игрок")}
+          <button class="ic" data-act="link" data-path="${esc(key)}">Ссылка игрока</button>
+          <button class="ic" data-act="delplayer" data-path="${esc(key)}" title="Удалить игрока">🗑</button></div>`
+      : "";
+    const cards = (playerDoc.heroes || []).map((hero, i) => heroCard(key, i, hero)).join("");
+    parts.push(`<section class="col">${head}${cards || '<div class="sub">Героев пока нет.</div>'}</section>`);
   }
 
   // Подсказка для пустой страницы: Мастеру, игроку или до входа
@@ -476,6 +480,22 @@ listEl.addEventListener("click", async event => {
   const parts = el.dataset.path.split("|");
 
   if (act === "link") { showLink(parts[0]); return; }
+
+  // Мастер: удалить игрока вместе с его Героями и тайным
+  if (act === "delplayer") {
+    const key = parts[0];
+    const label = state.docs[key]?.label || "Игрок";
+    const ok = await ask(`<p>Удалить игрока «${esc(label)}» со всеми Героями и тайным? Вернуть нельзя; ссылка игрока перестанет работать.</p>`, "Удалить");
+    if (!ok) return;
+    try {
+      await deleteDoc(doc(db, "secrets", key));
+      await deleteDoc(doc(db, "players", key));
+      noteEl.textContent = `Игрок «${label}» удалён.`;
+    } catch (error) {
+      noteEl.textContent = "Не удалилось: " + error.code;
+    }
+    return;
+  }
 
   // Тайное: путь "S|ключ|номер", правит только Мастер
   if (parts[0] === "S") {
