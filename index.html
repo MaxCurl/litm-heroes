@@ -365,6 +365,9 @@ function doRoll(hero) {
   roll.sel = {};
 }
 
+// Какого Героя игрок открыл подробно: ключ игрока -> номер
+const openHero = {};
+
 // Номер активного Героя игрока: выбранный по id, иначе первый
 function activeIndex(playerDoc) {
   const heroes = playerDoc.heroes || [];
@@ -375,7 +378,7 @@ function activeIndex(playerDoc) {
 // Плашка «активный» у игрока (если Героев больше одного)
 function activeBadge(key, heroIndex) {
   const playerDoc = state.docs[key];
-  if (state.isMaster || (playerDoc.heroes || []).length < 2) return "";
+  if (state.isMaster) return "";
   return activeIndex(playerDoc) === heroIndex
     ? `<div class="sub" style="color:var(--acc);font-weight:700">★ Активный — его видит Мастер</div>`
     : `<button class="ic" data-act="setactive" data-path="${esc(key)}|${heroIndex}">Сделать активным</button>`;
@@ -472,11 +475,15 @@ function render() {
           <button class="ic" data-act="link" data-path="${esc(key)}">Ссылка игрока</button>
           <button class="ic" data-act="delplayer" data-path="${esc(key)}" title="Удалить игрока">🗑</button></div>`
       : "";
-    // Мастер видит только активного Героя игрока, игрок — всех своих
+    // Мастер видит только активного Героя игрока;
+    // игрок — список своих Героев (★ — активный) и подробно того, кого открыл
     const active = activeIndex(playerDoc);
-    const cards = (playerDoc.heroes || [])
-      .map((hero, i) => (state.isMaster && i !== active) ? "" : heroCard(key, i, hero))
-      .join("");
+    const heroes = playerDoc.heroes || [];
+    const shown = state.isMaster ? active : Math.min(openHero[key] ?? active, heroes.length - 1);
+    const picker = state.isMaster || heroes.length < 2 ? "" :
+      `<div class="player" style="font-size:15px;font-weight:400">${heroes.map((hero, i) =>
+        `<button class="ic ${i === shown ? "pri" : ""}" data-act="openhero" data-path="${esc(key)}|${i}">${i === active ? "★ " : ""}${esc(hero.name)}</button>`).join("")}</div>`;
+    const cards = picker + (heroes[shown] ? heroCard(key, shown, heroes[shown]) : "");
     parts.push(`<section class="col">${head}${cards || '<div class="sub">Героев пока нет.</div>'}</section>`);
   }
 
@@ -596,6 +603,10 @@ listEl.addEventListener("click", async event => {
     changed = false;
   } else if (act === "extra") {
     roll.extra += +el.dataset.v; changed = false;
+  } else if (act === "openhero") {
+    // Игрок открыл Героя из списка — только показать
+    openHero[key] = +heroIndex;
+    changed = false;
   } else if (act === "setactive") {
     // Игрок выбирает, какого Героя видит Мастер
     state.docs[key].active = hero.id;
