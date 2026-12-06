@@ -207,7 +207,7 @@ function tagChip(tag, kind, base, field, isEditing) {
   const pick = rollHere ? roll.sel[field] : 0;
   const cls = "tg" + (kind === "weak" ? " weak" : "") + (tag.scratched ? " x" : "") + (pick ? " sel" + pick : "");
   const del = isEditing ? `<button class="ic" data-act="deltag" data-path="${esc(base)}|${esc(field)}" title="Убрать">✕</button>` : "";
-  const hint = rollHere ? "Клик: помогает → мешает → сжечь → не считать" : "Клик — вычеркнуть / вернуть";
+  const hint = rollHere ? "Клик: помогает → мешает → сжечь → не считать" : (tag.scratched ? "Клик — вернуть" : "Клик — использовать в броске (там же можно сжечь)");
   return `<span class="${cls}" data-act="${rollHere ? "pick" : "scratch"}" data-path="${esc(base)}|${esc(field)}" title="${hint}">${esc(tagText(tag))}</span>${del}`;
 }
 
@@ -557,7 +557,16 @@ listEl.addEventListener("click", async event => {
 
   if (act === "scratch") {
     const tag = walk(hero, field);
-    tag.scratched = !tag.scratched;
+    if (tag.scratched) {
+      // Вычеркнутый tag — вернуть
+      tag.scratched = false;
+    } else {
+      // Обычный tag — использовать: открыть бросок с ним (+1, weakness −1);
+      // дальше клик по нему в броске: мешает → сжечь → не считать
+      roll = freshRoll(base);
+      roll.sel[field] = field.includes(".weakness.") || tag.weak ? -1 : 1;
+      changed = false;
+    }
   } else if (act === "toggleweak") {
     // Предмет котомки: обычный ↔ негативный
     const tag = walk(hero, field);
