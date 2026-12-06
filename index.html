@@ -365,6 +365,22 @@ function doRoll(hero) {
   roll.sel = {};
 }
 
+// Номер активного Героя игрока: выбранный по id, иначе первый
+function activeIndex(playerDoc) {
+  const heroes = playerDoc.heroes || [];
+  const found = heroes.findIndex(h => h.id === playerDoc.active);
+  return found >= 0 ? found : 0;
+}
+
+// Плашка «активный» у игрока (если Героев больше одного)
+function activeBadge(key, heroIndex) {
+  const playerDoc = state.docs[key];
+  if (state.isMaster || (playerDoc.heroes || []).length < 2) return "";
+  return activeIndex(playerDoc) === heroIndex
+    ? `<div class="sub" style="color:var(--acc);font-weight:700">★ Активный — его видит Мастер</div>`
+    : `<button class="ic" data-act="setactive" data-path="${esc(key)}|${heroIndex}">Сделать активным</button>`;
+}
+
 // Карточка одного Героя
 function heroCard(key, heroIndex, hero) {
   const base = `${key}|${heroIndex}`;
@@ -424,6 +440,7 @@ function heroCard(key, heroIndex, hero) {
     <div class="head"><h2>${isEditing ? input(base, "name", hero.name, "имя") : esc(hero.name)}</h2>
       <button class="ic" data-act="edit" data-path="${esc(base)}">${isEditing ? "Готово" : "✎"}</button></div>
     <div class="sub">${esc(hero.concept || "")}</div>
+    ${activeBadge(key, heroIndex)}
     <div class="trk"><span>Promise (Предвестие) ${dots(base, "promise", hero.promise || 0, 5)}</span></div>
     ${themes}
     <h3>Котомка</h3><div>${backpack}</div>
@@ -455,7 +472,11 @@ function render() {
           <button class="ic" data-act="link" data-path="${esc(key)}">Ссылка игрока</button>
           <button class="ic" data-act="delplayer" data-path="${esc(key)}" title="Удалить игрока">🗑</button></div>`
       : "";
-    const cards = (playerDoc.heroes || []).map((hero, i) => heroCard(key, i, hero)).join("");
+    // Мастер видит только активного Героя игрока, игрок — всех своих
+    const active = activeIndex(playerDoc);
+    const cards = (playerDoc.heroes || [])
+      .map((hero, i) => (state.isMaster && i !== active) ? "" : heroCard(key, i, hero))
+      .join("");
     parts.push(`<section class="col">${head}${cards || '<div class="sub">Героев пока нет.</div>'}</section>`);
   }
 
@@ -575,6 +596,9 @@ listEl.addEventListener("click", async event => {
     changed = false;
   } else if (act === "extra") {
     roll.extra += +el.dataset.v; changed = false;
+  } else if (act === "setactive") {
+    // Игрок выбирает, какого Героя видит Мастер
+    state.docs[key].active = hero.id;
   } else if (act === "rolldo") {
     doRoll(hero);
   } else if (act === "dl") {
@@ -652,7 +676,7 @@ document.getElementById("newBtn").addEventListener("click", async () => {
 document.getElementById("grantBtn").addEventListener("click", async () => {
   const options = [];
   for (const [key, playerDoc] of Object.entries(state.docs)) {
-    (playerDoc.heroes || []).forEach((hero, i) => options.push(`<option value="${esc(key)}|${i}">${esc(hero.name)} (${esc(playerDoc.label || "")})</option>`));
+    (playerDoc.heroes || []).forEach((hero, i) => i === activeIndex(playerDoc) && options.push(`<option value="${esc(key)}|${i}">${esc(hero.name)} (${esc(playerDoc.label || "")})</option>`));
   }
   if (!options.length) { noteEl.textContent = "Героев пока нет."; return; }
 
@@ -703,7 +727,8 @@ document.getElementById("grantBtn").addEventListener("click", async () => {
 document.getElementById("exportBtn").addEventListener("click", () => {
   const all = [];
   for (const [key, playerDoc] of Object.entries(state.docs)) {
-    for (const original of playerDoc.heroes || []) {
+    // Для «Стола» — только активные Герои
+    for (const original of (playerDoc.heroes || []).filter((_, i) => i === activeIndex(playerDoc))) {
       const hero = structuredClone(original);
       for (const item of (state.secrets[key] || {}).items || []) {
         if (item.heroId !== hero.id) continue;
